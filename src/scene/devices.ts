@@ -471,6 +471,13 @@ function stringLightView(d: LightDevice, floor: Floor, ctx: DeviceCtx): DeviceVi
       // keep running only while fading, or while twinkling
       return shown !== target || (on && !!d.twinkle);
     },
+    // a string inside a room tints it a little, like a dim lamp in the mix of its bulb colours
+    glow() {
+      if (!on) return null;
+      const mix = new THREE.Color(0, 0, 0);
+      for (const b of base) mix.add(b);
+      return { color: mix.multiplyScalar(1 / Math.max(1, base.length)), amount: 0.5 };
+    },
     focus: () => bulbs[0].clone().add(g.getWorldPosition(new THREE.Vector3())),
   };
   pickable(points, view);

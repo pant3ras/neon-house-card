@@ -105,6 +105,28 @@ export const STYLES = `
 .nh-attn.warn { background: rgba(255,177,61,.18); border-color: #ffb13d; color: #ffd28a; }
 .nh-attn.urgent { background: rgba(255,90,60,.25); border-color: #ff6b4a; color: #ffd0c4; box-shadow: 0 0 14px -2px #ff6b4a; }
 .nh-attn.ok { color: var(--nh-ok, #35f0a0); opacity: .75; }
+/* top-bar on/off buttons */
+.nh-btns { display: contents; }
+.nh-btn .i { margin-right: 5px; }
+.nh-btn:disabled { opacity: .45; cursor: default; }
+.nh-btn.festive {
+  border-color: transparent; font-weight: 700;
+  background: linear-gradient(var(--nh-pill), var(--nh-pill)) padding-box,
+    linear-gradient(90deg, #ff3b47, #ffd23b, #3dff7a, #ff3b47) border-box;
+}
+.nh-btn.festive:hover { border-color: transparent; filter: brightness(1.15); }
+.nh-btn.festive.on {
+  color: #fff; text-shadow: 0 0 6px rgba(255,210,59,.85); border-color: transparent;
+  background: linear-gradient(115deg, #a8101c, #d8202f 46%, #14873f 54%, #0b6630) padding-box,
+    linear-gradient(90deg, #ffd23b, #fff4c9, #ffd23b) border-box;
+  animation: nh-twinkle 2.4s ease-in-out infinite;
+}
+@keyframes nh-twinkle {
+  0%, 100% { box-shadow: 0 0 14px -2px #ff3b47; }
+  33% { box-shadow: 0 0 16px -2px #3dff7a; }
+  66% { box-shadow: 0 0 16px -1px #ffd23b; }
+}
+@media (prefers-reduced-motion: reduce) { .nh-btn.festive.on { animation: none; box-shadow: 0 0 14px -2px #ffd23b; } }
 .nh-labels > .nh-badge.nh-tap { pointer-events: auto; cursor: pointer; }
 .nh-badge.nh-tap:hover { border-color: #ffd23b; }
 .nh-badge.nh-watt { font-size: 10px; padding: 1px 6px; border-color: #ffd23b; box-shadow: 0 0 10px -3px #ffd23b; }

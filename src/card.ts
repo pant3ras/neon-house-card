@@ -13,7 +13,7 @@ import { electricityMeter, formatWatts, houseLoad, type HouseLoad, type LoadRow 
 import { PowerFlow } from './scene/flow';
 import { controlEntities, findCameraControls, type CameraControls } from './camera-controls';
 import { TOGGLEABLE, cameraUrl, isOn, isUnavailable, moreInfo, nameOf, navigate, num, stateOf, toggle } from './ha';
-import type { CameraDevice, CardConfig, HassEntity, HomeAssistant, Plan, ThemeName, Vec2 } from './types';
+import type { CameraDevice, CardButton, CardConfig, HassEntity, HomeAssistant, Plan, ThemeName, Vec2 } from './types';
 
 const VERSION = '0.2.0';
 /** the URL this module was loaded from (HACS adds ?hacstag=<version>) */
@@ -89,6 +89,8 @@ export class NeonHouseCard extends HTMLElement {
   private panelArea?: Panel;
   private issues: Issue[] = [];
   private attentionTimer = 0;
+  /** what the top-bar buttons last showed, so they only re-render when it changes */
+  private buttonSig = '';
   private load?: HouseLoad;
   private energyTimer = 0;
   private flow?: PowerFlow;
@@ -476,6 +478,7 @@ export class NeonHouseCard extends HTMLElement {
     // batteries anywhere in the house count, not only the plan's entities
     this.scheduleAttention(full);
     this.scheduleEnergy(full);
+    this.updateButtons();
     const changed = new Set<string>();
     for (const id of this.watched()) {
       const s = hass.states[id];
@@ -758,6 +761,9 @@ export class NeonHouseCard extends HTMLElement {
     chips.push(`<button class="nh-chip ${this.selectedFloor === null ? 'on' : ''}" data-floor="">${this.mainFloor() ? 'House' : 'All floors'}</button>`);
     for (const fv of [...this.floors].reverse())
       chips.push(`<button class="nh-chip ${this.selectedFloor === fv.floor.id ? 'on' : ''}" data-floor="${fv.floor.id}">${escapeHtml(fv.floor.name)}</button>`);
+    // on the left, so they stay in sight when the bar scrolls on a phone
+    this.buttonSig = this.buttonsSig();
+    chips.push(`<span class="nh-btns">${this.buttonsHtml()}</span>`);
     chips.push(`<span class="nh-spacer"></span>`);
     for (const l of this.config?.links ?? [])
       chips.push(`<button class="nh-chip nh-link" data-link="${escapeHtml(l.path)}">${escapeHtml(l.name)} ↗</button>`);
@@ -795,6 +801,69 @@ export class NeonHouseCard extends HTMLElement {
         }),
     );
     this.bindAttentionChip();
+    this.bindButtons();
+  }
+
+  // ---------- top-bar buttons ----------
+
+  /** every condition holds (Home Assistant's state condition: state and/or state_not) */
+  private buttonVisible(b: CardButton): boolean {
+    // YAML turns an unquoted on/off into true/false
+    const norm = (v: unknown) => (v === true ? 'on' : v === false ? 'off' : String(v));
+    const list = (v?: unknown) => (v === undefined ? undefined : (Array.isArray(v) ? v : [v]).map(norm));
+    return (b.visible ?? []).every((c) => {
+      const st = this._hass?.states[c.entity]?.state ?? 'unavailable';
+      const want = list(c.state);
+      const not = list(c.state_not);
+      return (!want || want.includes(st)) && (!not || !not.includes(st));
+    });
+  }
+
+  private buttonsSig(): string {
+    return (this.config?.buttons ?? [])
+      .map((b) => `${this.buttonVisible(b) ? 1 : 0}${stateOf(this._hass, b.entity)?.state ?? '-'}`)
+      .join('|');
+  }
+
+  private buttonsHtml(): string {
+    const hass = this._hass;
+    return (this.config?.buttons ?? [])
+      .map((b, i) => {
+        if (!b?.entity || !this.buttonVisible(b)) return '';
+        const s = stateOf(hass, b.entity);
+        const on = isOn(s);
+        const dead = isUnavailable(s);
+        const name = b.name ?? nameOf(hass, b.entity);
+        const icon = b.icon ? `<span class="i">${escapeHtml(b.icon)}</span>` : '';
+        const cls = `nh-chip nh-btn${b.style === 'festive' ? ' festive' : ''}${on ? ' on' : ''}`;
+        const tip = `${name}: ${dead ? 'unavailable' : on ? 'on – tap to turn off' : 'off – tap to turn on'}`;
+        return `<button class="${cls}" data-btn="${i}" title="${escapeHtml(tip)}" ${dead ? 'disabled' : ''}>${icon}${escapeHtml(name)}</button>`;
+      })
+      .join('');
+  }
+
+  private bindButtons() {
+    this.els.floors.querySelectorAll<HTMLButtonElement>('[data-btn]').forEach((el) => {
+      const b = this.config?.buttons?.[Number(el.dataset.btn)];
+      if (!b) return;
+      el.onclick = () => this._hass && void toggle(this._hass, b.entity);
+      // right click / long press: Home Assistant's own dialog
+      el.oncontextmenu = (e) => {
+        e.preventDefault();
+        moreInfo(this, b.entity);
+      };
+    });
+  }
+
+  private updateButtons() {
+    if (!this.config?.buttons?.length) return;
+    const sig = this.buttonsSig();
+    if (sig === this.buttonSig) return;
+    const el = this.els.floors.querySelector('.nh-btns');
+    if (!el) return;
+    this.buttonSig = sig;
+    el.innerHTML = this.buttonsHtml();
+    this.bindButtons();
   }
 
   /**
@@ -1454,8 +1523,12 @@ export class NeonHouseCard extends HTMLElement {
 
 // ---------- helpers ----------
 
-/** string lights have a path instead of a position and belong to no room */
-const insideRoom = (d: DeviceView, poly: Vec2[]) => Array.isArray(d.device.pos) && pointInPolygon(d.device.pos, poly);
+/** string lights have a path instead of a position: they belong to a room when all of it is inside (not round the eaves) */
+const insideRoom = (d: DeviceView, poly: Vec2[]) => {
+  if (Array.isArray(d.device.pos)) return pointInPolygon(d.device.pos, poly);
+  const path = 'path' in d.device ? d.device.path : undefined;
+  return Array.isArray(path) && path.length > 0 && path.every((p) => pointInPolygon(p, poly));
+};
 
 function tempColor(t: number): THREE.Color {
   // 16° blue → 21° green → 24° amber → 28° red

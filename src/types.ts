@@ -323,8 +323,30 @@ export interface CardConfig {
   battery_low?: number;
   /** buttons in the top bar that open other dashboards, e.g. { name: Utilities, path: /my-dashboard/utilities } */
   links?: { name: string; path: string }[];
+  /** on/off buttons in the top bar, e.g. { entity: switch.xmas, name: Xmas lights, icon: 🎄, style: festive } */
+  buttons?: CardButton[];
   /** show the frame rate */
   stats?: boolean;
+}
+
+/** a condition in Home Assistant's own state-condition shape */
+export interface StateCondition {
+  entity: string;
+  state?: string | string[];
+  state_not?: string | string[];
+}
+
+export interface CardButton {
+  /** what a tap toggles */
+  entity: string;
+  /** defaults to the entity's name */
+  name?: string;
+  /** an emoji or a short text in front of the name */
+  icon?: string;
+  /** festive: red and green, twinkling while on */
+  style?: 'festive';
+  /** shown only while every condition holds, e.g. [{ entity: binary_sensor.xmas_season, state: 'on' }] */
+  visible?: StateCondition[];
 }
 
 export type ThemeName = 'neon' | 'blueprint' | 'day';

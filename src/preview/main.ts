@@ -13,7 +13,17 @@ const mock = createMockHass(plan);
 const card = document.createElement('neon-house-card') as any;
 card.setAttribute('fill', '');
 document.getElementById('app')!.appendChild(card);
-card.setConfig({ type: 'custom:neon-house-card', plan, stats: true, coords: true });
+// a festive top-bar button for the first string of lights, shown while the (fake) season is on
+const SEASON = 'binary_sensor.preview_xmas_season';
+const xmas = plan.floors.flatMap((f) => f.devices ?? []).find((d) => d.type === 'light' && 'kind' in d && d.kind === 'string');
+if (xmas) mock.set(SEASON, 'on', { friendly_name: 'Xmas season' });
+card.setConfig({
+  type: 'custom:neon-house-card',
+  plan,
+  stats: true,
+  coords: true,
+  buttons: xmas ? [{ entity: xmas.entity, icon: '🎄', style: 'festive', visible: [{ entity: SEASON, state: 'on' }] }] : [],
+});
 card.hass = mock.hass;
 mock.subscribe((h) => (card.hass = h));
 
@@ -63,6 +73,12 @@ for (const cam of mock.cameras) {
     mock.set(id, 'on');
     setTimeout(() => mock.set(id, 'off'), 8000);
   };
+  buttons.appendChild(b);
+}
+if (xmas) {
+  const b = document.createElement('button');
+  b.textContent = 'Xmas season on/off';
+  b.onclick = () => mock.set(SEASON, mock.hass.states[SEASON].state === 'on' ? 'off' : 'on');
   buttons.appendChild(b);
 }
 for (const id of mock.valves) {

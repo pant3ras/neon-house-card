@@ -77,6 +77,7 @@ For a full-screen 3D view, put it alone in a **Panel** view with `fill: true`.
 | `attention_exclude_label` | `no_battery_alerts` | Label that keeps an entity out of battery warnings. |
 | `battery_low` | `20` | Battery percentage counted as low. |
 | `links` | – | Buttons to other dashboards: `[{ name: Utilities, path: /my-dashboard/utilities }]`. |
+| `buttons` | – | On/off buttons in the top bar: `[{ entity: switch.xmas_lights, name: Xmas lights, icon: 🎄, style: festive, visible: [{ entity: binary_sensor.xmas_season, state: "on" }] }]`. `visible` takes Home Assistant's state conditions (`state` / `state_not`, all must hold); `style: festive` twinkles red and green while on. Right click or long press opens Home Assistant's dialog. |
 | `stats` | `false` | Frame rate. |
 
 ## The plan
