@@ -311,6 +311,7 @@ function sprinklerView(d: SprinklerDevice, floor: Floor, ctx: DeviceCtx): Device
 function lightView(d: LightDevice, floor: Floor, ctx: DeviceCtx): DeviceView {
   const kind = d.kind ?? 'bulb';
   if (kind === 'string' && Array.isArray(d.path) && d.path.length >= 2) return stringLightView(d, floor, ctx);
+  if (kind === 'tree') return treeLightView(d, floor, ctx);
   const g = new THREE.Group();
   const z = d.z ?? (kind === 'strip' ? 0.9 : kind === 'flood' ? 2.6 : kind === 'lamp' ? 1.3 : kind === 'desk' ? 1.15 : floor.height - 0.15);
   g.position.copy(w3(d.pos, z));
@@ -481,6 +482,146 @@ function stringLightView(d: LightDevice, floor: Floor, ctx: DeviceCtx): DeviceVi
     focus: () => bulbs[0].clone().add(g.getWorldPosition(new THREE.Vector3())),
   };
   pickable(points, view);
+  return view;
+}
+
+/**
+ * A Christmas tree with its lights (a Twinkly string, or a light group of the strings on it): a green cone
+ * on a short trunk, a star on top and two strands of bulbs spiralling up round it – multicoloured and
+ * twinkling unless the plan says otherwise. One soft light inside lets it tint the room around it.
+ */
+function treeLightView(d: LightDevice, floor: Floor, ctx: DeviceCtx): DeviceView {
+  const day = ctx.theme.name === 'day';
+  const h = Math.max(0.6, d.height ?? 1.8);
+  const trunkH = Math.min(0.25, h * 0.14);
+  const R = h * 0.3; // radius where the branches start
+  const g = new THREE.Group();
+  g.position.copy(w3(d.pos, d.z ?? 0));
+
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, trunkH, 10), new THREE.MeshStandardMaterial({ color: day ? 0x6b4a2e : 0x3a2818 }));
+  trunk.position.y = trunkH / 2;
+  const green = day ? 0x2f7a47 : 0x0e3a22;
+  const needles = new THREE.MeshStandardMaterial({ color: green, emissive: 0x000000, roughness: 0.85, flatShading: true });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(R, h - trunkH, 14, 1), needles);
+  cone.position.y = trunkH + (h - trunkH) / 2;
+  g.add(trunk, cone);
+
+  // the star on top, with a halo once the lights are on
+  const starMat = new THREE.MeshStandardMaterial({ color: 0x8a7a3a, emissive: 0x000000, roughness: 0.3 });
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.075), starMat);
+  star.position.y = h + 0.05;
+  star.scale.set(1, 1.35, 0.45);
+  const starHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: haloTexture(), color: 0xffd23b, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  starHalo.position.copy(star.position);
+  starHalo.scale.setScalar(0.45);
+  g.add(star, starHalo);
+
+  // two strands winding up just off the cone's surface, a thin wire between their bulbs
+  const turns = 5;
+  const perStrand = ctx.high ? 70 : 45;
+  const wire = new LineBuilder();
+  const bulbs: THREE.Vector3[] = [];
+  for (let s = 0; s < 2; s++) {
+    let prev: THREE.Vector3 | undefined;
+    for (let i = 0; i < perStrand; i++) {
+      const t = ((i + 0.5) / perStrand) * 0.94; // stop just under the star
+      const a = s * Math.PI + t * turns * Math.PI * 2;
+      const r = R * (1 - t) + 0.03;
+      const p = new THREE.Vector3(Math.cos(a) * r, trunkH + t * (h - trunkH), Math.sin(a) * r);
+      if (prev) wire.seg(prev, p);
+      bulbs.push(p);
+      prev = p;
+    }
+  }
+  g.add(wire.build(lineMaterial(day ? 0x2b3340 : 0x16243f, 1, 0.6)));
+
+  const multicolor = d.multicolor !== false;
+  const twinkle = d.twinkle !== false;
+  const palette = [0xff3b47, 0x3dff7a, 0x3ba8ff, 0xffd23b, 0xff5ef0].map((c) => new THREE.Color(c));
+  const base = bulbs.map((_, i) => (multicolor ? palette[i % palette.length].clone() : new THREE.Color(0xffd9a0)));
+  const pos = new Float32Array(bulbs.length * 3);
+  const col = new Float32Array(bulbs.length * 3);
+  bulbs.forEach((p, i) => p.toArray(pos, i * 3));
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 0.22,
+    map: haloTexture(),
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: day ? THREE.NormalBlending : THREE.AdditiveBlending,
+  });
+  g.add(new THREE.Points(geo, mat));
+
+  const light = new THREE.PointLight(0xffffff, 0, 4, 1.6);
+  light.position.y = h * 0.45;
+  g.add(light);
+
+  const mix = new THREE.Color();
+  const mixBase = () => {
+    mix.setRGB(0, 0, 0);
+    for (const b of base) mix.add(b);
+    mix.multiplyScalar(1 / Math.max(1, base.length));
+  };
+  mixBase();
+
+  let on = false;
+  let level = 0;
+  let shown = 0;
+  let time = 0;
+  const paint = () => {
+    // a dimmed tree still reads as lit, just softer
+    const dim = 0.4 + 0.6 * level;
+    for (let i = 0; i < base.length; i++) {
+      const tw = twinkle ? 0.6 + 0.4 * Math.sin(time * 2.2 + i * 1.7) : 1;
+      const k = 0.1 + 1.8 * shown * tw * dim;
+      col[i * 3] = base[i].r * k;
+      col[i * 3 + 1] = base[i].g * k;
+      col[i * 3 + 2] = base[i].b * k;
+    }
+    geo.attributes.color.needsUpdate = true;
+    starMat.emissive.setHex(0xffd23b).multiplyScalar(shown * 1.4);
+    starHalo.material.opacity = shown * (day ? 0.35 : 0.9);
+    needles.emissive.setHex(0x0c3a1c).multiplyScalar(shown * 0.6);
+    light.color.copy(mix);
+    light.intensity = shown * 2.2 * dim * (day ? 0.6 : 1);
+  };
+  paint();
+
+  const view: DeviceView = {
+    device: d,
+    floor,
+    object: g,
+    entities: [d.entity],
+    update(c) {
+      const s = stateOf(c.hass, d.entity);
+      on = isOn(s);
+      level = brightness(s);
+      needles.color.setHex(isUnavailable(s) ? (day ? 0x56605a : 0x1c2620) : green);
+      if (!multicolor) {
+        const cl = lightColor(s);
+        base.forEach((b) => b.copy(cl));
+        mixBase();
+      }
+    },
+    tick(dt) {
+      time += dt;
+      const target = on ? 1 : 0;
+      shown += (target - shown) * Math.min(1, dt * 5);
+      if (Math.abs(shown - target) < 0.01) shown = target;
+      paint();
+      return shown !== target || (on && twinkle);
+    },
+    glow() {
+      return on ? { color: mix.clone(), amount: 0.6 } : null;
+    },
+    focus: () => g.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, h / 2, 0)),
+  };
+  pickable(g, view);
   return view;
 }
 

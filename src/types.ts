@@ -137,19 +137,21 @@ interface DeviceBase {
 
 export interface LightDevice extends DeviceBase {
   type: 'light';
-  /** `desk` stands on a desk; `string` is fairy/Christmas lights along `path` */
-  kind?: 'bulb' | 'strip' | 'flood' | 'lamp' | 'desk' | 'string';
+  /** `desk` stands on a desk; `string` is fairy/Christmas lights along `path`; `tree` is a Christmas tree with its lights */
+  kind?: 'bulb' | 'strip' | 'flood' | 'lamp' | 'desk' | 'string' | 'tree';
   /** strips: length in metres */
   length?: number;
+  /** trees: how tall, in metres (default 1.8) */
+  height?: number;
   /** string lights: the corners they run along (e.g. round the roof eaves) */
   path?: Vec2[];
   /** string lights: join the last corner back to the first (default true) */
   closed?: boolean;
-  /** string lights: red, green, blue, yellow, pink bulbs instead of the light's colour */
+  /** string lights and trees: red, green, blue, yellow, pink bulbs instead of the light's colour (trees: default true) */
   multicolor?: boolean;
   /** string lights: metres between bulbs (default 0.3) */
   spacing?: number;
-  /** string lights: gentle twinkle while on (keeps the view animating) */
+  /** string lights and trees: gentle twinkle while on, keeps the view animating (trees: default true) */
   twinkle?: boolean;
 }
 

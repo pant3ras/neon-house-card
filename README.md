@@ -150,7 +150,7 @@ on, for the electricity estimate when nothing measures it; `0` leaves it out).
 
 | type | Extra fields |
 |---|---|
-| `light` | `kind`: `bulb` (default, ceiling), `strip` (+ `length`), `lamp` (floor lamp), `desk` (on a desk), `flood`, `string` (fairy/Christmas lights along `path` instead of `pos`; `closed`, `multicolor`, `spacing`, `twinkle`). A switch entity works too – it lights warm white |
+| `light` | `kind`: `bulb` (default, ceiling), `strip` (+ `length`), `lamp` (floor lamp), `desk` (on a desk), `flood`, `string` (fairy/Christmas lights along `path` instead of `pos`; `closed`, `multicolor`, `spacing`, `twinkle`), `tree` (a Christmas tree standing at `pos`, its lights spiralling up it; `height`, default 1.8 m; multicoloured and twinkling unless `multicolor` / `twinkle` is `false` – point it at a light group if several strings hang on it). A switch entity works too – it lights warm white |
 | `camera` | `fov`, `range`, `motion: [binary sensors]`, `stream` (another camera entity for the live view) |
 | `tv` | `width`, `power` (plug/switch used when the TV is fully off) |
 | `climate` | – |

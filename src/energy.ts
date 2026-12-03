@@ -29,6 +29,7 @@ const TYPICAL: Record<string, number> = {
   bulb: 10,
   lamp: 10,
   desk: 6,
+  tree: 20,
   flood: 15,
   tv: 90,
   climate: 900,
