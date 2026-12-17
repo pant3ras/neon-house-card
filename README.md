@@ -24,8 +24,12 @@ Assistant: no cloud, no account, no licence key.
 - **Weather outside** – rain, downpours, snow, clouds, fog, lightning, sun and moon in the right place,
   stars at night, wind-driven rain.
 - **Screens** – TVs show the artwork or app colour of their media player.
-- **Climate, appliances, vacuum, car** – airflow, glowing appliances above a power threshold, a robot
-  that cleans in circles, a car on its bay while it's home.
+- **Climate, appliances, vacuum** – airflow, glowing appliances above a power threshold, a robot
+  that cleans in circles.
+- **Electric car** – a coupé SUV on its bay while it's home, in its own colour, with a label for its
+  battery, range and lock. While it charges the label turns green with ⚡, the charging port lights up
+  and a ring pulses around it; unlocked shows 🔓 in orange. Tap the car or its label for everything its
+  Home Assistant device reports.
 - **Robot vacuum where it really is** – robots built by Dreame (Dreame, Xiaomi X20+, many Mijia
   models) send their position in the map-data property; the card reads it straight from the state,
   draws the robot in the right room as it cleans, and when it gets stuck shows the error, the room and
@@ -35,6 +39,9 @@ Assistant: no cloud, no account, no licence key.
 - **Needs attention** – a chip counting low or dead batteries, problem sensors that are on (tank full,
   leak, overheated …) and plan devices that went unavailable; tap it for the list. Entities labelled
   `no_battery_alerts` are left out of the battery check.
+- **Running out** – a binary sensor that is on and carries an `expiry_date` or `days_left` attribute
+  (a car's insurance, inspection or road tax, e.g. from Car Report) is a reminder: "RCA expires in 19
+  days (5 Jan)" in "needs attention" and in the bar at the top when nothing more urgent is on.
 - **Irrigation** – sprinklers spray over their lawn while their valve is open.
 - **Electricity now** – the electricity meter shows what the house draws right now: every power
   sensor in Home Assistant (smart plugs, a whole-house meter) plus a typical-wattage estimate for
@@ -157,7 +164,7 @@ on, for the electricity estimate when nothing measures it; `0` leaves it out).
 | `appliance` | `kind`: `purifier`, `dehumidifier`, `fan`, `plug`, `washer`; `power` + `active_watts` |
 | `sensor` | – (shows its value) |
 | `vacuum` | `pos` is where the robot sits on its dock, `rot` the way it faces there (out of the dock). `map`: the map-data sensor of a robot built by Dreame (Xiaomi Home: `sensor.…_map_data_p_6_1`) – the robot is drawn where it really is; `map_rot` (degrees clockwise) if its map comes out turned. `error`: an entity describing the current error (a text sensor, or the fault code) – anything but empty, `0`, `OK` or `none` counts |
-| `car` | `presence` (drawn while on/home), `length`, `width` |
+| `car` | `presence` (drawn while on/home); `battery` (%), `range`, `charging` (on, or a state such as `charging`, while it charges), `plug` (one entity or a list: on while a cable is in), `lock`; `color` (body, e.g. `"#8e959c"`), `length`, `width`, `height` (default 4.7 × 1.9 × 1.6 m). Its panel lists the Home Assistant device of `entity` (or of `battery` / `lock`) |
 | `sprinkler` | `entity` is a valve (or switch); `radius`, `arc` (degrees, centred on `rot`). Sprays while open; a tap opens HA's dialog rather than the water |
 | `meter` | `kind`: `electricity`, `gas`, `water`; `entity` = the figure on its label (e.g. this month), `index` = a second figure, `unit` to label a unitless sensor, `underground` (default for water: a lid in the ground). Electricity: `power` (a whole-house power sensor, if you have one), `base` (watts always drawn by things Home Assistant can't see – fridge, router, standby) |
 

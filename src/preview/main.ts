@@ -124,6 +124,56 @@ if (mock.vacuum) {
     buttons.appendChild(s);
   }
 }
+if (mock.car) {
+  const c = mock.car;
+  if (c.charging) {
+    // plugged in and charging, the battery filling up while it does
+    let timer = 0;
+    const b = document.createElement('button');
+    b.textContent = 'Car charging on/off';
+    b.onclick = () => {
+      const on = mock.hass.states[c.charging!].state !== 'on';
+      clearInterval(timer);
+      mock.set(c.charging!, on ? 'on' : 'off');
+      if (c.plug) mock.set(c.plug, on ? 'on' : 'off');
+      if (on && c.battery)
+        timer = window.setInterval(() => {
+          const level = Number(mock.hass.states[c.battery!].state);
+          mock.set(c.battery!, String(Math.min(100, level + 1)));
+        }, 1500);
+    };
+    buttons.appendChild(b);
+  }
+  if (c.lock) {
+    const b = document.createElement('button');
+    b.textContent = 'Car lock/unlock';
+    b.onclick = () => mock.set(c.lock!, mock.hass.states[c.lock!].state === 'locked' ? 'unlocked' : 'locked');
+    buttons.appendChild(b);
+  }
+  if (c.battery) {
+    const b = document.createElement('button');
+    b.textContent = 'Car battery 66/35/12%';
+    b.onclick = () => {
+      const now = Number(mock.hass.states[c.battery!].state);
+      mock.set(c.battery!, now > 40 ? '35' : now > 15 ? '12' : '66');
+    };
+    buttons.appendChild(b);
+  }
+}
+{
+  // the car's insurance: 19 days left → 3 → expired → renewed (off) → 19 again
+  const b = document.createElement('button');
+  b.textContent = 'Car document 19d/3d/expired/ok';
+  const steps = [19, 3, -2, null];
+  let i = 0;
+  b.onclick = () => {
+    const days = steps[++i % steps.length];
+    const due = new Date(Date.now() + (days ?? 300) * 86_400_000);
+    const iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
+    mock.set(mock.reminder, days == null ? 'off' : 'on', { days_left: days, expiry_date: iso });
+  };
+  buttons.appendChild(b);
+}
 // refresh the fake camera pictures now and then
 setInterval(() => {
   for (const cam of mock.cameras) mock.set(cam.entity, 'idle', { entity_picture: cameraPicture(cam.name) });

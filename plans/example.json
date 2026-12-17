@@ -47,7 +47,9 @@
         { "type": "camera", "entity": "camera.garden", "name": "Garden", "pos": [12.15, -0.15], "z": 2.6, "rot": 45, "fov": 110, "range": 7,
           "motion": ["binary_sensor.garden_motion"] },
         { "type": "light", "kind": "flood", "entity": "light.garden_floodlight", "pos": [12.15, -0.15], "z": 2.45, "rot": 45 },
-        { "type": "car", "entity": "device_tracker.car", "presence": "device_tracker.car", "pos": [14.65, 4.8], "rot": 0 }
+        { "type": "car", "entity": "device_tracker.car", "presence": "device_tracker.car", "pos": [14.65, 4.8], "rot": 0, "name": "Car",
+          "battery": "sensor.car_battery_level", "range": "sensor.car_range", "charging": "binary_sensor.car_charging",
+          "plug": "binary_sensor.car_charging_cable", "lock": "lock.car_doors", "color": "#8e959c" }
       ],
       "furniture": [
         { "type": "bed", "from": [1.2, 0.15], "to": [2.8, 2.2] },

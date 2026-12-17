@@ -122,12 +122,17 @@ export interface MockHass {
   vacuumMap?: string;
   vacuumError?: string;
   valves: string[];
+  /** the car's status entities, when the plan has a car */
+  car?: { battery?: string; charging?: string; plug?: string; lock?: string };
+  /** a car document running out (a reminder sensor with days_left, like Car Report's) */
+  reminder: string;
 }
 
 export function createMockHass(plan: Plan): MockHass {
   const states: Record<string, HassEntity> = {};
   const areaOf: Record<string, string | undefined> = {};
   const deviceOf: Record<string, string> = {};
+  const devices: NonNullable<HomeAssistant['devices']> = {};
   let n = 0;
   const add = (id: string | undefined, role = '', area?: string) => {
     if (!id || states[id]) return;
@@ -150,6 +155,7 @@ export function createMockHass(plan: Plan): MockHass {
   let vacuum: string | undefined;
   let vacuumMap: string | undefined;
   let vacuumError: string | undefined;
+  let car: MockHass['car'];
   for (const f of plan.floors ?? []) {
     const roomArea = (p: Vec2) => f.rooms?.find((r) => r.area && Array.isArray(r.polygon) && inside(p, r.polygon))?.area;
     for (const d of f.devices ?? []) {
@@ -207,6 +213,32 @@ export function createMockHass(plan: Plan): MockHass {
           states[d.error] = entity(d.error, 'OK', { friendly_name: `${titleOf(d.entity)} error` });
         }
       }
+      if (d.type === 'car') {
+        // what an EV reports, all on one device so a tap on the car lists it
+        const dev = `car_${d.entity.split('.')[1]}`;
+        devices[dev] = { id: dev, name: d.name ?? 'Car' };
+        const put = (id: string | undefined, state: string, attrs: Attrs = {}) => {
+          if (!id) return;
+          const what = id.split('.')[1].replace(/^.*?_(battery_level|range|charging_cable|charging|doors|odometer|interior_temperature|steering_wheel_heating|climate|tailgate|dc_charging_connector)$/, '$1').replace(/_/g, ' ');
+          states[id] = entity(id, state, { friendly_name: `${devices[dev].name} ${what}`, ...attrs });
+          deviceOf[id] = dev;
+        };
+        const plugs = d.plug ? (Array.isArray(d.plug) ? d.plug : [d.plug]) : [];
+        deviceOf[d.entity] = dev;
+        put(d.battery, '66', { unit_of_measurement: '%', device_class: 'battery' });
+        put(d.range, '288', { unit_of_measurement: 'km', device_class: 'distance' });
+        put(d.charging, 'off', { device_class: 'battery_charging' });
+        for (const id of plugs) put(id, 'off', { device_class: 'plug' });
+        put(d.lock, 'locked');
+        const base = (d.battery ?? d.entity).split('.')[1].replace(/_battery(_level)?$/, '');
+        put(`sensor.${base}_odometer`, '12873', { unit_of_measurement: 'km', device_class: 'distance' });
+        put(`sensor.${base}_interior_temperature`, '9.0', { unit_of_measurement: '°C', device_class: 'temperature' });
+        put(`binary_sensor.${base}_doors`, 'off', { device_class: 'door' });
+        put(`switch.${base}_steering_wheel_heating`, 'off');
+        put(`climate.${base}_climate`, 'off');
+        put(`cover.${base}_tailgate`, 'closed');
+        car = { battery: d.battery, charging: d.charging, plug: plugs[0], lock: d.lock };
+      }
       if (d.type === 'sprinkler' && !valves.includes(d.entity)) valves.push(d.entity);
     }
     for (const o of f.openings ?? []) add(o.entity, 'contact');
@@ -215,6 +247,14 @@ export function createMockHass(plan: Plan): MockHass {
       add(r.humidity, 'humidity', r.area);
     }
   }
+
+  // a car's insurance running out, the way Car Report reports it
+  const reminder = 'binary_sensor.family_car_rca_expiring_soon';
+  const due = new Date(Date.now() + 19 * 86_400_000);
+  const iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`;
+  states[reminder] = entity(reminder, 'on', { friendly_name: 'Family car RCA expiring soon', device_class: 'problem', days_left: 19, expiry_date: iso });
+  devices.car_docs = { id: 'car_docs', name: 'Family car' };
+  deviceOf[reminder] = 'car_docs';
 
   // bills: everything paid except the first one, so "needs attention" has something to show
   (plan.bills ?? []).forEach((b, i) => {
@@ -297,13 +337,13 @@ export function createMockHass(plan: Plan): MockHass {
   hass = {
     states: { ...states },
     entities,
-    devices: {},
+    devices,
     areas: {},
     language: 'en',
     callService,
     callWS,
     hassUrl: (p = '') => p,
   };
-  const api: MockHass = { hass, set, subscribe: (fn) => subs.push(fn), cameras, vacuum, vacuumMap, vacuumError, valves };
+  const api: MockHass = { hass, set, subscribe: (fn) => subs.push(fn), cameras, vacuum, vacuumMap, vacuumError, valves, car, reminder };
   return api;
 }

@@ -128,6 +128,21 @@ export const STYLES = `
 }
 @media (prefers-reduced-motion: reduce) { .nh-btn.festive.on { animation: none; box-shadow: 0 0 14px -2px #ffd23b; } }
 .nh-labels > .nh-badge.nh-tap { pointer-events: auto; cursor: pointer; }
+/* a car's label: battery, range, charging, lock */
+.nh-labels > .nh-badge.nh-car { pointer-events: auto; cursor: pointer; font-size: 12px; }
+.nh-badge.nh-car:hover { border-color: var(--nh-accent); }
+.nh-badge.nh-car .bat {
+  position: relative; width: 20px; height: 10px; padding: 1px; box-sizing: border-box; margin-right: 3px;
+  border: 1.5px solid currentColor; border-radius: 3px; opacity: .9;
+}
+.nh-badge.nh-car .bat::after { content: ""; position: absolute; right: -4px; top: 2px; width: 2px; height: 3px; border-radius: 0 1px 1px 0; background: currentColor; }
+.nh-badge.nh-car .bat i { display: block; height: 100%; border-radius: 1px; background: var(--nh-ok, #35f0a0); }
+.nh-badge.nh-car.mid .bat i { background: #ffb13d; }
+.nh-badge.nh-car.low .bat i { background: #ff5a5a; }
+.nh-badge.nh-car.charging { border-color: var(--nh-ok, #35f0a0); box-shadow: 0 0 14px -2px var(--nh-ok, #35f0a0); }
+.nh-badge.nh-car .bolt { color: var(--nh-ok, #35f0a0); font-size: 13px; }
+.nh-badge.nh-car.open { border-color: #ff6b4a; box-shadow: 0 0 12px -2px #ff6b4a; }
+.nh-badge.nh-car .lk, .nh-badge.nh-car .unl, .nh-badge.nh-car .plug { font-size: 11px; }
 .nh-badge.nh-tap:hover { border-color: #ffd23b; }
 .nh-badge.nh-watt { font-size: 10px; padding: 1px 6px; border-color: #ffd23b; box-shadow: 0 0 10px -3px #ffd23b; }
 .nh-badge.nh-watt.est { border-style: dashed; box-shadow: none; }
@@ -213,6 +228,7 @@ export const STYLES = `
   animation: nh-pulse 1.2s ease-in-out infinite; white-space: nowrap;
 }
 .nh-alert.show { display: block; }
+.nh-alert.remind { background: rgba(120,64,0,.92); border: 1px solid #ffb13d; color: #ffe2b0; box-shadow: 0 0 22px -4px #ffb13d; animation: none; }
 @keyframes nh-pulse { 50% { box-shadow: 0 0 6px #ff3355; } }
 .nh-update {
   position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); padding: 8px 14px; border-radius: 12px;

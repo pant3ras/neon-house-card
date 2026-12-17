@@ -54,6 +54,8 @@ export interface DeviceView {
   setLoad?(load: HouseLoad | undefined): void;
   /** something wrong with the device right now (a stuck robot), for "needs attention" and the alert bar */
   problem?(): string | null;
+  /** a short status line for its panel (a car: "66% · 288 km · locked") */
+  summary?(): string;
   /** world position (for flying the view there) */
   focus(): THREE.Vector3;
 }
@@ -1171,57 +1173,291 @@ function sensorView(d: SensorDevice, floor: Floor, ctx: DeviceCtx): DeviceView {
 
 // ---------- car ----------
 
+// A coupé-SUV drawn after the Mazda CX-6e (4.85 × 1.935 × 1.62 m, 2.9 m wheelbase): its side profile in
+// metres, nose at x = 0. Other sizes stretch it.
+const CAR = { L: 4.85, H: 1.62, wheelF: 0.95, wheelR: 3.85, wheel: 0.38, arch: 0.44, sill: 0.2 };
+
+/** a wheel arch cut into the sill, from its front over the wheel to its back */
+function carArch(cx: number): Vec2[] {
+  const a0 = Math.asin((CAR.sill - CAR.wheel) / CAR.arch); // where it meets the sill, below the hub
+  const out: Vec2[] = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = Math.PI - a0 - (i / 12) * (Math.PI - 2 * a0);
+    out.push([cx + CAR.arch * Math.cos(t), CAR.wheel + CAR.arch * Math.sin(t)]);
+  }
+  return out;
+}
+
+/** the body up to the windows: low nose, long hood, a ducktail at the back */
+const CAR_BODY: Vec2[] = [
+  [0.1, CAR.sill],
+  ...carArch(CAR.wheelF),
+  ...carArch(CAR.wheelR),
+  [4.74, CAR.sill], [4.82, 0.32], [4.85, 0.55], [4.85, 0.86], [4.81, 1.0], [4.66, 1.06],
+  [3.7, 1.05], [2.4, 1.02], [1.45, 0.98],
+  [0.95, 0.94], [0.45, 0.88], [0.14, 0.8], [0.03, 0.68], [0, 0.5], [0.03, 0.32],
+];
+/** windows and the black roof: a raked windscreen and a fastback falling to the ducktail */
+const CAR_CABIN: Vec2[] = [
+  [1.47, 0.95], [4.62, 1.02], [4.38, 1.18], [3.95, 1.4], [3.45, 1.55], [2.8, 1.62], [2.25, 1.585], [1.95, 1.4], [1.6, 1.08],
+];
+
+/** how much narrower the car is at a point: a rounded nose and tail in plan, sides leaning in above `from` */
+function carNarrow(z: number, y: number, L: number, from: number, to: number, lean: number): number {
+  const nose = Math.max(0, (-z - (L / 2 - 0.85)) / 0.85);
+  const tail = Math.max(0, (z - (L / 2 - 0.6)) / 0.6);
+  let k = 1 - 0.17 * nose * nose - 0.1 * tail * tail;
+  if (y > from) k *= 1 - lean * Math.min(1, (y - from) / (to - from));
+  return k;
+}
+
+interface CarPartShape {
+  profile: Vec2[];
+  width: number;
+  bevel: number;
+  /** lean the sides in from this height to that one, by this share */
+  from: number;
+  to: number;
+  lean: number;
+}
+
+/** a side profile extruded across the car, edges rounded, nose towards −z */
+function carPart(p: CarPartShape, L: number, sx: number, sy: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape(p.profile.map(([x, y]) => new THREE.Vector2(x * sx, y * sy)));
+  const depth = Math.max(0.01, p.width - 2 * p.bevel);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: p.bevel,
+    bevelSize: p.bevel,
+    bevelOffset: -p.bevel,
+    bevelSegments: 3,
+    curveSegments: 4,
+  });
+  geo.translate(-L / 2, 0, -depth / 2);
+  geo.rotateY(-Math.PI / 2);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) * carNarrow(pos.getZ(i), pos.getY(i), L, p.from, p.to, p.lean));
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const CHARGING_STATES = /^(on|true|charging)$/i;
+const UNLOCKED_STATES = new Set(['unlocked', 'unlocking', 'open', 'opening', 'jammed']);
+
 function carView(d: CarDevice, floor: Floor, ctx: DeviceCtx): DeviceView {
   const t = ctx.theme;
-  const L = d.length ?? 4.6;
-  const W = d.width ?? 1.85;
+  const L = d.length ?? 4.7;
+  const W = d.width ?? 1.9;
+  const H = d.height ?? 1.6;
+  const sx = L / CAR.L;
+  const sy = H / CAR.H;
   const g = new THREE.Group();
   g.position.copy(w3(d.pos, 0));
   g.rotation.y = yaw(d.rot);
   const car = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: t.name === 'day' ? 0x3d4a5c : 0x1b2c54, metalness: 0.6, roughness: 0.35, emissive: t.name === 'neon' ? 0x0a1a3a : 0 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x0b1626, metalness: 0.2, roughness: 0.1, transparent: true, opacity: 0.85 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(W, 0.55, L), paint);
-  body.position.y = 0.55;
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(W * 0.86, 0.45, L * 0.5), glass);
-  cabin.position.set(0, 1.03, L * 0.04);
-  car.add(body, cabin);
-  const outline = edgeBox(W, 0.55, L, t.deviceEdge, 1.2);
-  outline.position.y = 0.55;
-  car.add(outline);
-  const tyre = new THREE.MeshStandardMaterial({ color: 0x07090d });
-  for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.22, 18), tyre);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(sx * (W / 2 - 0.08), 0.33, sz * L * 0.33);
+
+  const paintColor = new THREE.Color(d.color ?? (t.name === 'day' ? 0x3d4a5c : 0x1b2c54));
+  const paint = new THREE.MeshStandardMaterial({
+    color: paintColor,
+    metalness: 0.3,
+    roughness: 0.38,
+    emissive: t.name === 'neon' ? paintColor.clone().multiplyScalar(0.12) : 0x000000,
+  });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x0a0f18, metalness: 0.4, roughness: 0.12, emissive: t.name === 'neon' ? 0x06122a : 0x000000 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x0b0d11, roughness: 0.85 });
+
+  const body: CarPartShape = { profile: CAR_BODY, width: W, bevel: 0.06, from: 0.86 * sy, to: 1.06 * sy, lean: 0.04 };
+  const cabin: CarPartShape = { profile: CAR_CABIN, width: W * 0.9, bevel: 0.07, from: 0.98 * sy, to: 1.62 * sy, lean: 0.2 };
+  car.add(new THREE.Mesh(carPart(body, L, sx, sy), paint), new THREE.Mesh(carPart(cabin, L, sx, sy), glass));
+
+  // neon outlines of the body and the windows on both sides, and the B-pillar
+  const lb = new LineBuilder();
+  const side = (pts: Vec2[], part: CarPartShape, s: number, closed: boolean) => {
+    const v = pts.map(([px, py]) => {
+      const y = py * sy;
+      const z = px * sx - L / 2;
+      return new THREE.Vector3(s * (part.width / 2 - part.bevel + 0.004) * carNarrow(z, y, L, part.from, part.to, part.lean), y, z);
+    });
+    if (closed) lb.loop(v);
+    else for (let i = 0; i + 1 < v.length; i++) lb.seg(v[i], v[i + 1]);
+  };
+  for (const s of [-1, 1]) {
+    side(CAR_BODY, body, s, true);
+    side(CAR_CABIN, cabin, s, true);
+    side([[2.98, 1.0], [2.86, 1.6]], cabin, s, false);
+  }
+  car.add(lb.build(lineMaterial(t.deviceEdge, 1.2)));
+
+  // black trim: arch eyebrows, sills, the lower bumpers and the mirrors
+  const a0 = Math.asin((CAR.sill - CAR.wheel) / CAR.arch);
+  const brow = new THREE.TorusGeometry(CAR.arch * sy + 0.01, 0.04, 6, 24, Math.PI - 2 * a0);
+  brow.rotateZ(a0);
+  brow.rotateY(Math.PI / 2);
+  for (const wz of [CAR.wheelF, CAR.wheelR])
+    for (const s of [-1, 1]) {
+      const m = new THREE.Mesh(brow, black);
+      m.position.set(s * (W / 2 - 0.035), CAR.wheel * sy, wz * sx - L / 2);
+      car.add(m);
+    }
+  const sillLen = (CAR.wheelR - CAR.wheelF - 2 * CAR.arch) * sx;
+  for (const s of [-1, 1]) {
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.11, sillLen), black);
+    sill.position.set(s * (W / 2 - 0.01), 0.26 * sy, ((CAR.wheelF + CAR.wheelR) / 2) * sx - L / 2);
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.07, 0.11), black);
+    mirror.position.set(s * (W / 2 + 0.03), 1.0 * sy, 1.62 * sx - L / 2);
+    car.add(sill, mirror);
+  }
+  // the lower grille under the nose and the diffuser under the tail
+  const bumperF = new THREE.Mesh(new THREE.BoxGeometry(W * 0.62, 0.17, 0.05), black);
+  bumperF.position.set(0, 0.36 * sy, -L / 2 + 0.03 * sx);
+  const bumperR = new THREE.Mesh(new THREE.BoxGeometry(W * 0.7, 0.14, 0.05), black);
+  bumperR.position.set(0, 0.33 * sy, L / 2 - 0.045 * sx);
+  car.add(bumperF, bumperR);
+
+  // wheels: black tyres, gunmetal five-spoke rims
+  const r = CAR.wheel * sy;
+  const tyreGeo = new THREE.CylinderGeometry(r, r, 0.25, 28).rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(r * 0.7, r * 0.7, 0.02, 28).rotateZ(Math.PI / 2);
+  const spokeGeo = new THREE.BoxGeometry(0.012, r * 0.62, 0.075).translate(0, r * 0.34, 0);
+  const tyreMat = new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 0.9 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x8a93a0, metalness: 0.7, roughness: 0.3, emissive: t.name === 'neon' ? 0x1c2533 : 0x000000 });
+  for (const wz of [CAR.wheelF, CAR.wheelR])
+    for (const s of [-1, 1]) {
+      const wheel = new THREE.Group();
+      wheel.add(new THREE.Mesh(tyreGeo, tyreMat));
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.x = s * 0.126;
+      wheel.add(rim);
+      for (let k = 0; k < 5; k++) {
+        const spoke = new THREE.Mesh(spokeGeo, black);
+        spoke.position.x = s * 0.138;
+        spoke.rotation.x = (k * 2 * Math.PI) / 5;
+        wheel.add(spoke);
+      }
+      wheel.position.set(s * (W / 2 - 0.15), r, wz * sx - L / 2);
       car.add(wheel);
     }
-  const lights = new THREE.MeshBasicMaterial({ color: 0xbfe9ff });
-  for (const sx of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.08, 0.02), lights);
-    hl.position.set(sx * (W / 2 - 0.3), 0.66, -L / 2 - 0.005);
+
+  // lights: a light bar across the nose with the headlights under its ends and a lit badge;
+  // a full-width bar at the back
+  const front = new THREE.MeshBasicMaterial({ color: 0xe6f7ff, toneMapped: false });
+  const rear = new THREE.MeshBasicMaterial({ color: 0xff2a3d, toneMapped: false });
+  const fw = W * 0.8;
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(fw, 0.03, 0.03), front);
+  bar.position.set(0, 0.74 * sy, -L / 2 + 0.075 * sx);
+  car.add(bar);
+  for (const s of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.03), front);
+    hl.position.set(s * (fw / 2 - 0.15), 0.69 * sy, -L / 2 + 0.06 * sx);
     car.add(hl);
   }
+  const logo = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.012, 6, 24), front);
+  logo.position.set(0, 0.6 * sy, -L / 2 + 0.005);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(W * 0.84, 0.04, 0.02), rear);
+  tail.position.set(0, 0.93 * sy, L / 2 - 0.012 * sx);
+  car.add(logo, tail);
+
+  // charging: the port on the right rear wing lights up, a green halo pulses on the ground
+  const ok = new THREE.MeshBasicMaterial({ color: t.ok, toneMapped: false });
+  const port = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.1, 0.15), ok);
+  port.position.set((W / 2) * carNarrow(L / 2 - 0.75 * sx, 0.92 * sy, L, body.from, body.to, body.lean) + 0.005, 0.92 * sy, L / 2 - 0.75 * sx);
+  car.add(port);
+  const halo = new LineBuilder();
+  const ring: THREE.Vector3[] = [];
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    ring.push(new THREE.Vector3(Math.cos(a) * (W / 2 + 0.35), 0.04, Math.sin(a) * (L / 2 + 0.35)));
+  }
+  halo.loop(ring);
+  const haloMat = lineMaterial(t.ok, 2.2, 0.8);
+  const haloLine = halo.build(haloMat);
+  const glowMat = new THREE.MeshBasicMaterial({ color: t.ok, transparent: true, opacity: 0.12, depthWrite: false });
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.5, L + 0.5).rotateX(-Math.PI / 2), glowMat);
+  glow.position.y = 0.02;
+  car.add(haloLine, glow);
   g.add(car);
+
   // an outline of the bay stays when the car is away
   const bay = new LineBuilder();
   const hw = W / 2 + 0.25, hl2 = L / 2 + 0.3;
   bay.loop([new THREE.Vector3(-hw, 0.03, -hl2), new THREE.Vector3(hw, 0.03, -hl2), new THREE.Vector3(hw, 0.03, hl2), new THREE.Vector3(-hw, 0.03, hl2)]);
-  const bayMat = lineMaterial(t.wallEdge, 1.2, 0.5);
-  g.add(bay.build(bayMat));
+  g.add(bay.build(lineMaterial(t.wallEdge, 1.2, 0.5)));
+
+  // the label: battery, range, charging and the lock
+  const plugs = d.plug ? (Array.isArray(d.plug) ? d.plug : [d.plug]) : [];
+  const badge = d.battery || d.range || d.lock || d.charging ? makeBadge('nh-car', true) : undefined;
+  if (badge) {
+    badge.obj.position.set(0, H + 0.5, 0);
+    g.add(badge.obj);
+  }
 
   let present = true;
+  let charging = false;
+  let plugged = false;
+  let summary = '';
+  const render = (hass?: HomeAssistant) => {
+    const bat = stateOf(hass, d.battery);
+    const level = bat && !isUnavailable(bat) ? Number(bat.state) : NaN;
+    const ch = stateOf(hass, d.charging);
+    charging = !!ch && CHARGING_STATES.test(ch.state);
+    plugged = charging || plugs.some((id) => isOn(stateOf(hass, id)));
+    const lk = stateOf(hass, d.lock);
+    const locked = lk?.state === 'locked';
+    const unlocked = !!lk && UNLOCKED_STATES.has(lk.state);
+    const rng = stateOf(hass, d.range);
+    const range = rng && !isUnavailable(rng) ? `${Number.isFinite(Number(rng.state)) ? Math.round(Number(rng.state)) : rng.state} ${rng.attributes.unit_of_measurement ?? ''}`.trim() : '';
+    const pct = Number.isFinite(level) ? Math.round(Math.min(100, Math.max(0, level))) : NaN;
+
+    summary = [
+      Number.isFinite(pct) ? `${pct}%` : '',
+      range,
+      charging ? 'charging' : plugged ? 'plugged in' : '',
+      locked ? 'locked' : unlocked ? lk!.state : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (!badge) return;
+    const parts: string[] = [];
+    if (charging) parts.push('<span class="bolt">⚡</span>');
+    else if (plugged) parts.push('<span class="plug">🔌</span>');
+    if (Number.isFinite(pct)) parts.push(`<span class="bat"><i style="width:${pct}%"></i></span>${pct}%`);
+    if (range) parts.push(`<span class="sub">· ${escape(range)}</span>`);
+    if (locked) parts.push('<span class="lk" title="locked">🔒</span>');
+    else if (unlocked) parts.push(`<span class="unl" title="${escape(lk!.state)}">🔓</span>`);
+    badge.el.innerHTML = parts.join(' ') || '–';
+    badge.el.classList.toggle('charging', charging);
+    badge.el.classList.toggle('low', pct < 20);
+    badge.el.classList.toggle('mid', pct >= 20 && pct < 40);
+    badge.el.classList.toggle('open', unlocked);
+    badge.el.classList.toggle('off', !parts.length);
+  };
+
   const view: DeviceView = {
     device: d,
     floor,
     object: g,
-    entities: [d.entity, ...(d.presence ? [d.presence] : [])],
+    entities: [...new Set([d.entity, d.presence, d.battery, d.range, d.charging, d.lock, ...plugs].filter((e): e is string => !!e))],
+    badge,
     update(c) {
       const s = stateOf(c.hass, d.presence ?? d.entity);
       present = d.presence ? isOn(s) || s?.state === 'home' : true;
       car.visible = present;
+      render(c.hass);
+      haloLine.visible = glow.visible = charging;
+      port.visible = plugged;
+      if (badge) badge.el.style.display = present ? '' : 'none';
     },
+    tick(_dt, time) {
+      if (!present || !charging) return false;
+      const k = 0.5 + 0.5 * Math.sin(time * 2.6);
+      haloMat.opacity = 0.3 + 0.6 * k;
+      glowMat.opacity = 0.05 + 0.12 * k;
+      ok.color.setHex(t.ok).multiplyScalar(0.55 + 0.45 * k);
+      return true;
+    },
+    summary: () => summary,
     focus: () => g.getWorldPosition(new THREE.Vector3()),
   };
   pickable(g, view);

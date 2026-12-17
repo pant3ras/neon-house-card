@@ -204,8 +204,22 @@ export interface CarDevice extends DeviceBase {
   type: 'car';
   /** the car is drawn while this entity is on/home/true */
   presence?: string;
+  /** battery level in %, on the car's label */
+  battery?: string;
+  /** range left, next to the battery */
+  range?: string;
+  /** on (or a state such as "charging") while it charges: the label turns green and the car glows */
+  charging?: string;
+  /** on while a charging cable is in; several entities count if any is on */
+  plug?: string | string[];
+  /** the car's lock: the label shows locked or unlocked */
+  lock?: string;
+  /** metres (default 4.7 × 1.9 × 1.6) */
   length?: number;
   width?: number;
+  height?: number;
+  /** body colour, e.g. "#8e959c"; the roof and pillars stay black */
+  color?: string;
 }
 
 export interface SprinklerDevice extends DeviceBase {

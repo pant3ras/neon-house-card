@@ -13,13 +13,15 @@ import { electricityMeter, formatWatts, houseLoad, type HouseLoad, type LoadRow 
 import { PowerFlow } from './scene/flow';
 import { controlEntities, findCameraControls, type CameraControls } from './camera-controls';
 import { TOGGLEABLE, cameraUrl, isOn, isUnavailable, moreInfo, nameOf, navigate, num, stateOf, toggle } from './ha';
-import type { CameraDevice, CardButton, CardConfig, HassEntity, HomeAssistant, Plan, ThemeName, Vec2 } from './types';
+import type { CameraDevice, CarDevice, CardButton, CardConfig, HassEntity, HomeAssistant, Plan, ThemeName, Vec2 } from './types';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 /** the URL this module was loaded from (HACS adds ?hacstag=<version>) */
 const LOADED_FROM = import.meta.url;
 const APART_GAP = 3.2;
 const PREFS_KEY = 'neon-house-prefs';
+/** what a device panel (a car) switches straight from its row */
+const DEVICE_TOGGLES = new Set(['switch', 'light', 'fan', 'input_boolean']);
 
 type Markers = 'none' | 'important' | 'all';
 type Heat = 'none' | 'temperature' | 'humidity';
@@ -55,6 +57,10 @@ interface Panel {
   attention?: boolean;
   /** the house's power draw (the electricity meter) */
   energy?: boolean;
+  /** every entity of one Home Assistant device (a car) */
+  device?: string;
+  /** the plan device the panel belongs to, for its status line */
+  view?: DeviceView;
 }
 
 interface RoomInfo {
@@ -335,6 +341,8 @@ export class NeonHouseCard extends HTMLElement {
         if (d.type === 'camera' && view.badge) view.badge.el.onclick = () => this.openCockpit(view);
         // and the electricity meter's label where the power goes
         if (view.setLoad && view.badge) view.badge.el.onclick = () => this.toggleEnergy();
+        // a car's label opens everything the car reports
+        if (d.type === 'car' && view.badge) view.badge.el.onclick = () => this.openCar(view);
         for (const e of view.entities) {
           if (!this.byEntity.has(e)) this.byEntity.set(e, []);
           this.byEntity.get(e)!.push(view);
@@ -633,9 +641,19 @@ export class NeonHouseCard extends HTMLElement {
       // no motion: a device in trouble (a stuck robot) gets the bar; a tap flies there
       const trouble = this.devices.find((d) => d.problem?.());
       if (!trouble) {
-        el.classList.remove('show');
+        // nothing urgent: something running out soon (a car's insurance), the soonest first
+        const due = this.issues.filter((i) => i.kind === 'reminder');
+        el.classList.toggle('remind', due.length > 0);
+        if (!due.length) {
+          el.classList.remove('show');
+          return;
+        }
+        el.textContent = `⚠ ${due[0].name}: ${due[0].detail}${due.length > 1 ? ` +${due.length - 1}` : ''}`;
+        el.classList.add('show');
+        el.onclick = () => this.openPanel({ title: 'Needs attention', attention: true });
         return;
       }
+      el.classList.remove('remind');
       el.textContent = `⚠ ${this.deviceLabel(trouble)}: ${trouble.problem!()}`;
       el.classList.add('show');
       el.onclick = () => {
@@ -645,6 +663,7 @@ export class NeonHouseCard extends HTMLElement {
       return;
     }
     const cam = alarms[0];
+    el.classList.remove('remind');
     const name = cam.device.name ?? nameOf(this._hass, cam.device.entity).replace(/ (live view|hd stream|sd stream)$/i, '');
     el.textContent = `⚠ Motion · ${name}${alarms.length > 1 ? ` +${alarms.length - 1}` : ''}`;
     el.classList.add('show');
@@ -926,6 +945,7 @@ export class NeonHouseCard extends HTMLElement {
         chip.outerHTML = this.attentionChip();
         this.bindAttentionChip();
       }
+      this.updateAlerts();
       if (this.panelArea?.attention) this.renderPanel();
     }, now ? 50 : 1500);
   }
@@ -933,6 +953,7 @@ export class NeonHouseCard extends HTMLElement {
   private renderAttention() {
     const groups: [string, Issue['kind']][] = [
       ['Problems', 'problem'],
+      ['Running out', 'reminder'],
       ['Bills', 'bill'],
       ['Batteries', 'battery'],
       ['Unavailable on the plan', 'offline'],
@@ -1146,6 +1167,25 @@ export class NeonHouseCard extends HTMLElement {
     return out;
   }
 
+  /** a device's entities, like a room's: shown, not hidden or config */
+  private deviceEntities(device: string): string[] {
+    const hass = this._hass;
+    if (!hass?.entities) return [];
+    return Object.values(hass.entities)
+      .filter((e) => e.device_id === device && !e.hidden && !e.entity_category && hass.states[e.entity_id])
+      .map((e) => e.entity_id);
+  }
+
+  /** a car: its status and every entity of its Home Assistant device in the side panel */
+  private openCar(v: DeviceView) {
+    const d = v.device as CarDevice;
+    const reg = this._hass?.entities ?? {};
+    const dev = [d.entity, d.battery, d.lock, d.range, d.charging].map((id) => (id ? reg[id]?.device_id : undefined)).find(Boolean);
+    if (!dev) return moreInfo(this, d.presence ?? d.entity);
+    if (this.panelArea?.device === dev) return this.closePanel();
+    this.openPanel({ title: this.deviceLabel(v), device: dev, view: v });
+  }
+
   private openPanel(p: Panel) {
     this.panelArea = p;
     this.renderPanel();
@@ -1166,38 +1206,55 @@ export class NeonHouseCard extends HTMLElement {
     if (!p || !hass) return;
     if (p.attention) return this.renderAttention();
     if (p.energy) return this.renderEnergy();
-    const ids = new Set<string>(p.area ? this.areaEntities(p.area) : []);
+    const ids = new Set<string>(p.area ? this.areaEntities(p.area) : p.device ? this.deviceEntities(p.device) : []);
+    // a car's panel switches only small things with a tap; its climate, tailgate and windows open their dialog
+    const toggles = p.device ? DEVICE_TOGGLES : TOGGLEABLE;
     // devices drawn in this room count too, even if their HA area differs
     if (p.room) for (const d of this.devices) if (d.floor === p.room.view.floor && insideRoom(d, p.room.view.room.polygon)) ids.add(d.device.entity);
     const groups: Record<string, string[]> = { Controls: [], Cameras: [], Sensors: [], Other: [] };
     for (const id of ids) {
       const domain = id.split('.')[0];
       if (domain === 'camera') groups.Cameras.push(id);
-      else if (TOGGLEABLE.has(domain)) groups.Controls.push(id);
+      else if (toggles.has(domain)) groups.Controls.push(id);
       else if (domain === 'sensor' || domain === 'binary_sensor') groups.Sensors.push(id);
       else if (!['button', 'number', 'select', 'text', 'update', 'event', 'image'].includes(domain)) groups.Other.push(id);
     }
     const temp = stateOf(hass, p.room?.temperature);
     const hum = stateOf(hass, p.room?.humidity);
-    const sub = [temp && !isUnavailable(temp) ? `${round1(temp.state)}°C` : '', hum && !isUnavailable(hum) ? `${Math.round(Number(hum.state))}%` : ''].filter(Boolean).join(' · ');
+    const sub = [
+      temp && !isUnavailable(temp) ? `${round1(temp.state)}°C` : '',
+      hum && !isUnavailable(hum) ? `${Math.round(Number(hum.state))}%` : '',
+      p.view?.summary?.() ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    // in a device's panel "Mazda CX-6e Lock" is just "Lock"
+    const dev = p.device ? hass.devices?.[p.device] : undefined;
+    const prefix = (dev?.name_by_user || dev?.name || '').toLowerCase();
+    const label = (id: string) => {
+      const n = nameOf(hass, id);
+      if (!prefix || !n.toLowerCase().startsWith(prefix + ' ')) return n;
+      const rest = n.slice(prefix.length + 1);
+      return rest.charAt(0).toUpperCase() + rest.slice(1);
+    };
     const row = (id: string) => {
       const s = hass.states[id];
       const domain = id.split('.')[0];
       const on = isOn(s) && domain !== 'sensor';
-      const canToggle = TOGGLEABLE.has(domain) && !isUnavailable(s);
+      const canToggle = toggles.has(domain) && !isUnavailable(s);
       const unit = s?.attributes.unit_of_measurement ? ` ${s.attributes.unit_of_measurement}` : '';
       return `<div class="nh-item ${on ? 'on' : ''}" data-id="${id}">
-        <span class="dot"></span><span class="name">${escapeHtml(nameOf(hass, id))}</span>
+        <span class="dot"></span><span class="name">${escapeHtml(label(id))}</span>
         ${canToggle ? `<span class="nh-toggle ${on ? 'on' : ''}" data-toggle="${id}"></span>` : `<span class="state">${escapeHtml(s ? s.state + unit : '–')}</span>`}
       </div>`;
     };
     const body = Object.entries(groups)
       .filter(([, list]) => list.length)
-      .map(([title, list]) => `<div class="nh-section">${title}</div>${list.sort((a, b) => nameOf(hass, a).localeCompare(nameOf(hass, b))).map(row).join('')}`)
+      .map(([title, list]) => `<div class="nh-section">${title}</div>${list.sort((a, b) => label(a).localeCompare(label(b))).map(row).join('')}`)
       .join('');
     this.els.panel.innerHTML = `
       <header><div style="flex:1"><h3>${escapeHtml(p.title)}</h3>${sub ? `<div class="sub">${sub}</div>` : ''}</div><button class="nh-x" data-close>✕</button></header>
-      <div class="nh-list">${body || `<div class="nh-section">No entities${p.area ? '' : ' – set an HA area for this room'}</div>`}</div>`;
+      <div class="nh-list">${body || `<div class="nh-section">No entities${p.area || p.device ? '' : ' – set an HA area for this room'}</div>`}</div>`;
     this.els.panel.querySelector<HTMLElement>('[data-close]')!.onclick = () => this.closePanel();
     this.els.panel.querySelectorAll<HTMLElement>('[data-id]').forEach((row) => {
       row.onclick = (ev) => {
@@ -1487,7 +1544,7 @@ export class NeonHouseCard extends HTMLElement {
       if (v.setLoad) return this.toggleEnergy();
       // water valves open from HA's dialog, never by an accidental tap on the lawn
       if (d.type === 'sensor' || d.type === 'sprinkler') return moreInfo(this, d.entity);
-      if (d.type === 'car') return moreInfo(this, d.presence ?? d.entity);
+      if (d.type === 'car') return this.openCar(v);
       if (d.type === 'tv') {
         const s = hass.states[d.entity];
         // a TV that is fully off often can't be woken through the media player: use its plug

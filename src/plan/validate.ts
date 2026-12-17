@@ -120,6 +120,10 @@ export function missingEntities(plan: Plan, hass: HomeAssistant): string[] {
     for (const d of f.devices ?? []) {
       ids.add(d.entity);
       for (const k of ['power', 'presence', 'stream', 'index', 'map', 'error'] as const) if ((d as any)[k]) ids.add((d as any)[k]);
+      if (d.type === 'car') {
+        for (const k of ['battery', 'range', 'charging', 'lock'] as const) if (d[k]) ids.add(d[k]!);
+        for (const p of Array.isArray(d.plug) ? d.plug : d.plug ? [d.plug] : []) ids.add(p);
+      }
       for (const m of (d as any).motion ?? []) ids.add(m);
     }
     for (const o of f.openings ?? []) if (o.entity) ids.add(o.entity);

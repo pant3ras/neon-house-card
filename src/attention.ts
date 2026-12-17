@@ -3,7 +3,7 @@
 
 import type { HassEntity, HomeAssistant, Plan } from './types';
 
-export type IssueKind = 'problem' | 'bill' | 'battery' | 'offline';
+export type IssueKind = 'problem' | 'reminder' | 'bill' | 'battery' | 'offline';
 
 export interface Issue {
   kind: IssueKind;
@@ -56,6 +56,38 @@ function dueDate(hass: HomeAssistant, s: HassEntity, due?: string): { text: stri
   return { text };
 }
 
+const DAY = 24 * HOUR;
+
+/** days until a reminder's date: its `days_left`, else counted from its `expiry_date` */
+function daysLeft(s: HassEntity): { days: number | null; date?: Date } {
+  const iso = String(s.attributes.expiry_date ?? '');
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const date = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : undefined;
+  const given = Number(s.attributes.days_left);
+  if (s.attributes.days_left != null && Number.isFinite(given)) return { days: Math.round(given), date };
+  if (!date) return { days: null };
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return { days: Math.round((date.getTime() - today.getTime()) / DAY), date };
+}
+
+/** "RCA expires in 19 days (5 Jan)" from "Family car RCA expiring soon" on the device "Family car" */
+function reminderText(s: HassEntity, device: string): string {
+  let what = String(s.attributes.friendly_name ?? s.entity_id.split('.')[1].replace(/_/g, ' '));
+  if (device && what.toLowerCase().startsWith(device.toLowerCase())) what = what.slice(device.length).trim();
+  what = what.replace(/\s*(is\s+)?(expiring|expires|due|ending)(\s+soon)?$/i, '').trim() || 'Reminder';
+  const { days, date } = daysLeft(s);
+  const when =
+    days == null ? 'expiring soon'
+    : days < -1 ? `expired ${-days} days ago`
+    : days === -1 ? 'expired yesterday'
+    : days === 0 ? 'expires today'
+    : days === 1 ? 'expires tomorrow'
+    : `expires in ${days} days`;
+  const on = date ? ` (${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })})` : '';
+  return `${what} ${when}${on}`;
+}
+
 /** every entity the plan shows, so a device going unavailable there is noticed */
 export function planEntities(plan: Plan): Set<string> {
   const ids = new Set<string>();
@@ -64,6 +96,8 @@ export function planEntities(plan: Plan): Set<string> {
       ids.add(d.entity);
       // (a vacuum's `map` is left out: map data is often unknown while the robot sleeps)
       for (const k of ['power', 'presence', 'stream', 'index', 'error']) if ((d as any)[k]) ids.add((d as any)[k]);
+      // (a camera's `range` is metres: the car's keys count for cars only)
+      if (d.type === 'car') for (const k of ['battery', 'range', 'charging', 'lock'] as const) if (d[k]) ids.add(d[k]!);
       for (const m of (d as any).motion ?? []) ids.add(m);
     }
     for (const o of f.openings ?? []) if (o.entity) ids.add(o.entity);
@@ -100,6 +134,13 @@ export function findIssues(hass: HomeAssistant, plan: Plan | undefined, opts: At
         if (Date.now() - Date.parse(s.last_changed) > 12 * HOUR) add(id, 'battery', `offline for ${age(s)} – battery dead?`, 3);
       } else if (s.state === 'low') add(id, 'battery', 'battery low', 2);
       else if (dc === 'battery' && Number(s.state) < opts.batteryLow) add(id, 'battery', `battery ${Math.round(Number(s.state))}%`, 2);
+      continue;
+    }
+
+    // reminders: a problem sensor that knows its date (a car's insurance or inspection running out)
+    if (domain === 'binary_sensor' && s.state === 'on' && (s.attributes.expiry_date != null || s.attributes.days_left != null)) {
+      const { days } = daysLeft(s);
+      add(id, 'reminder', reminderText(s, deviceName(id)), days != null && days <= 7 ? 3 : 2);
       continue;
     }
 
