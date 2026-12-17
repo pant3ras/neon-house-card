@@ -229,6 +229,8 @@ export const STYLES = `
 }
 .nh-alert.show { display: block; }
 .nh-alert.remind { background: rgba(120,64,0,.92); border: 1px solid #ffb13d; color: #ffe2b0; box-shadow: 0 0 22px -4px #ffb13d; animation: none; }
+/* a reminder can wait while a panel is open (it would sit on the panel's title) */
+.nh-panel.open ~ .nh-alert.remind { display: none; }
 @keyframes nh-pulse { 50% { box-shadow: 0 0 6px #ff3355; } }
 .nh-update {
   position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); padding: 8px 14px; border-radius: 12px;
